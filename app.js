@@ -382,7 +382,7 @@ async function fetchOpenMeteo(){
       `&hourly=temperature_2m,relative_humidity_2m,precipitation_probability,precipitation,weather_code,pressure_msl,wind_speed_10m,wind_gusts_10m,cloud_cover`+
       `&minutely_15=precipitation,weather_code`+
       `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,wind_gusts_10m_max,sunrise,sunset`+
-      `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&forecast_days=10`;
+      `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&forecast_days=10&past_days=1`;
     const r=await fetchT(u,{},15000);
     if(!r.ok) throw new Error("OM HTTP "+r.status);
     omData=await r.json();
@@ -1249,7 +1249,11 @@ function setSample(lat, lon, presetKey){
 
 
 
+
 /* ========== Apple Weather–style next-hour precip + hourly strip ========== */
+let appleHourCache = []; // {idx, iso, temp, pop, precip, code, wind, gust, rh, cloud}
+let appleMinuteCache = []; // {iso, precip, ms}
+
 function wmoIcon(code, isNight){
   const c = code==null ? -1 : +code;
   if(c===0) return isNight ? "🌙" : "☀️";
@@ -1263,38 +1267,44 @@ function wmoIcon(code, isNight){
   if(c===95||c===96||c===99) return "⛈";
   return "☁️";
 }
+function wmoLabel(code){
+  const c = code==null ? -1 : +code;
+  const map={0:"Clear",1:"Mainly clear",2:"Partly cloudy",3:"Overcast",45:"Fog",48:"Rime fog",
+    51:"Light drizzle",53:"Drizzle",55:"Heavy drizzle",61:"Light rain",63:"Rain",65:"Heavy rain",
+    66:"Freezing rain",67:"Heavy freezing rain",71:"Light snow",73:"Snow",75:"Heavy snow",
+    80:"Light showers",81:"Showers",82:"Heavy showers",95:"Thunderstorm",96:"T-storm + hail",99:"Severe t-storm"};
+  return map[c] || "Cloudy";
+}
 function isNightHour(iso){
-  try{
-    const h = new Date(iso).getHours();
-    return h < 6 || h >= 19;
-  }catch(e){ return false; }
+  try{ const h = new Date(omTimeMs(iso)).getHours(); return h < 6 || h >= 19; }
+  catch(e){ return false; }
 }
 function formatHourLabel(iso, idx){
   if(idx===0) return "Now";
   try{
-    const d = new Date(iso);
+    const d = new Date(omTimeMs(iso));
     let h = d.getHours();
     const ampm = h>=12 ? "PM" : "AM";
     h = h % 12; if(h===0) h=12;
     return h + ampm;
   }catch(e){ return "—"; }
 }
-/** Parse Open-Meteo local ISO (no Z) using API utc_offset_seconds when available. */
+function formatHourFull(iso){
+  try{
+    const d = new Date(omTimeMs(iso));
+    return d.toLocaleString("en-US",{weekday:"long",month:"long",day:"numeric",hour:"numeric",minute:"2-digit"});
+  }catch(e){ return String(iso); }
+}
 function omTimeMs(iso){
   if(iso==null) return NaN;
-  if(typeof iso === "number") return iso < 1e12 ? iso*1000 : iso; // unix sec or ms
-  // If already has zone, Date can parse
+  if(typeof iso === "number") return iso < 1e12 ? iso*1000 : iso;
   if(/Z|[+-]\d\d:\d\d$/.test(iso)) return new Date(iso).getTime();
-  // Treat as local wall time in the forecast timezone
   const off = (omData && typeof omData.utc_offset_seconds === "number") ? omData.utc_offset_seconds : (-5*3600);
-  // iso like 2026-12-15T18:00 or 2026-12-15T18:00:00
   const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);
   if(!m) return new Date(iso).getTime();
   const y=+m[1], mo=+m[2]-1, d=+m[3], h=+m[4], mi=+m[5], s=+(m[6]||0);
-  // Build UTC ms corresponding to that wall time at given offset
   return Date.UTC(y, mo, d, h, mi, s) - off*1000;
 }
-/** Find first index in time array at or after Date.now() (with small lookback). */
 function indexAtOrAfter(times, lookbackMs){
   if(!times || !times.length) return 0;
   const target = Date.now() - (lookbackMs||0);
@@ -1304,6 +1314,46 @@ function indexAtOrAfter(times, lookbackMs){
   }
   return Math.max(0, times.length-1);
 }
+
+function showAppleTip(el, text){
+  const tip = $("apple-tip");
+  if(!tip || !el) return;
+  const r = el.getBoundingClientRect();
+  tip.textContent = text;
+  tip.style.left = (r.left + r.width/2) + "px";
+  tip.style.top = r.top + "px";
+  tip.classList.add("on");
+}
+function hideAppleTip(){
+  const tip = $("apple-tip");
+  if(tip) tip.classList.remove("on");
+}
+
+function enableDragScroll(el){
+  if(!el || el.__dragScroll) return;
+  el.__dragScroll = true;
+  let down=false, startX=0, startScroll=0, moved=false;
+  el.addEventListener("pointerdown", e=>{
+    down=true; moved=false; startX=e.clientX; startScroll=el.scrollLeft;
+    el.setPointerCapture?.(e.pointerId);
+  });
+  el.addEventListener("pointermove", e=>{
+    if(!down) return;
+    const dx = e.clientX - startX;
+    if(Math.abs(dx)>4) moved=true;
+    el.scrollLeft = startScroll - dx;
+  });
+  el.addEventListener("pointerup", ()=>{ down=false; el.__didDrag = moved; });
+  el.addEventListener("pointercancel", ()=>{ down=false; });
+  // wheel horizontal
+  el.addEventListener("wheel", e=>{
+    if(Math.abs(e.deltaY) > Math.abs(e.deltaX)){
+      el.scrollLeft += e.deltaY;
+      e.preventDefault();
+    }
+  }, {passive:false});
+}
+
 function renderAppleWx(){
   try{
     const boxM = $("apple-minutely");
@@ -1315,80 +1365,291 @@ function renderAppleWx(){
       return;
     }
 
-    // --- Next hour: minutely_15 from NOW ---
+    // --- Minutely bars from NOW (next ~60–75 min) ---
+    appleMinuteCache = [];
     const m = omData.minutely_15;
     let vals = [];
     if(m && Array.isArray(m.precipitation) && Array.isArray(m.time) && m.time.length){
-      const start = indexAtOrAfter(m.time, 5*60*1000); // 5 min lookback
-      // next ~60 minutes = 4 steps of 15m; take 5 for a bit of buffer
+      const start = indexAtOrAfter(m.time, 5*60*1000);
       const n = Math.min(5, m.precipitation.length - start);
-      const raw = [];
       for(let i=0;i<n;i++){
-        const v = m.precipitation[start+i];
-        raw.push(v==null ? 0 : Math.max(0, +v));
+        const v = m.precipitation[start+i]==null ? 0 : Math.max(0, +m.precipitation[start+i]);
+        const iso = m.time[start+i];
+        // 3 visual bars per 15-min slot
+        for(let k=0;k<3;k++){
+          vals.push(v);
+          appleMinuteCache.push({iso, precip:v, slot:i, ms: omTimeMs(iso)+k*5*60*1000});
+        }
       }
-      // expand each 15-min slot into 3 bars for denser Apple-like chart
-      raw.forEach(v => { vals.push(v, v, v); });
-      if(vals.length < 8){
-        while(vals.length < 12) vals.push(0);
-      }
+      while(vals.length < 12){ vals.push(0); appleMinuteCache.push({iso:null,precip:0,slot:-1,ms:0}); }
     } else if(omData.hourly && Array.isArray(omData.hourly.precipitation)){
       const hs = indexAtOrAfter(omData.hourly.time||[], 30*60*1000);
       const p0 = Math.max(0, +(omData.hourly.precipitation[hs]||0));
       const p1 = Math.max(0, +(omData.hourly.precipitation[hs+1]||0));
       for(let i=0;i<12;i++){
-        const t = i/11;
-        vals.push(p0*(1-t) + p1*t);
+        const t=i/11; const v=p0*(1-t)+p1*t;
+        vals.push(v);
+        appleMinuteCache.push({iso: omData.hourly.time[hs], precip:v, slot:i, ms:0});
       }
     } else {
       vals = new Array(12).fill(0);
     }
 
-    const maxV = Math.max(0.015, ...vals); // scale so light rain still shows
+    const maxV = Math.max(0.015, ...vals);
     const anyRain = vals.some(v => v > 0.0005);
     const title = $("apple-precip-title");
     const sub = $("apple-precip-sub");
     if(title) title.textContent = anyRain ? "Rain Forecasted" : "No Precipitation Expected";
     if(sub) sub.textContent = anyRain ? "Rain for the next hour." : "Dry for the next hour.";
 
-    boxM.innerHTML = vals.map(v => {
-      const hPx = Math.max(3, Math.round((v / maxV) * 48));
+    boxM.innerHTML = vals.map((v,i) => {
+      const hPx = Math.max(4, Math.round((v / maxV) * 50));
       const dry = v < 0.0005;
-      return `<div class="bar${dry?" dry":""}" style="height:${hPx}px" title="${(+v).toFixed(3)} in / 15m"></div>`;
+      // approximate intensity % relative to moderate rain ~0.1 in / 15m
+      const intensityPct = Math.min(100, Math.round((v / 0.10) * 100));
+      return `<div class="bar${dry?" dry":""}" data-i="${i}" style="height:${hPx}px" role="button" tabindex="0"></div>`;
     }).join("");
 
-    // --- Hourly strip from NOW ---
+    boxM.querySelectorAll(".bar").forEach(el=>{
+      const i = +el.getAttribute("data-i");
+      const rec = appleMinuteCache[i] || {precip:0};
+      const intensityPct = Math.min(100, Math.round((rec.precip / 0.10) * 100));
+      el.addEventListener("pointerenter", ()=>{
+        el.classList.add("hot");
+        const inches = (+rec.precip).toFixed(3);
+        const label = rec.precip < 0.0005
+          ? "Dry · 0%"
+          : `${inches}" · ~${intensityPct}% intensity`;
+        showAppleTip(el, label);
+      });
+      el.addEventListener("pointerleave", ()=>{ el.classList.remove("hot"); hideAppleTip(); });
+      el.addEventListener("click", ()=>{
+        hideAppleTip();
+        // open sheet for nearest hour
+        openAppleSheetForMinute(rec);
+      });
+    });
+
+    // --- Hourly strip: next 36 hours ---
+    appleHourCache = [];
     const h = omData.hourly;
     if(!h || !Array.isArray(h.time) || !h.time.length){
       boxH.innerHTML = '<span style="color:var(--text-dim);font-size:11px;padding:8px">No hourly data</span>';
       return;
     }
     const start = indexAtOrAfter(h.time, 35*60*1000);
-    const nH = Math.min(12, h.time.length - start);
-    if(nH <= 0){
-      boxH.innerHTML = '<span style="color:var(--text-dim);font-size:11px;padding:8px">No upcoming hours</span>';
-      return;
-    }
+    const nH = Math.min(36, h.time.length - start);
     let html = "";
     for(let i=0;i<nH;i++){
       const idx = start + i;
       const iso = h.time[idx];
-      const temp = h.temperature_2m && h.temperature_2m[idx]!=null ? Math.round(h.temperature_2m[idx]) : "—";
+      const temp = h.temperature_2m && h.temperature_2m[idx]!=null ? Math.round(h.temperature_2m[idx]) : null;
       const pop = h.precipitation_probability ? h.precipitation_probability[idx] : null;
+      const precip = h.precipitation ? h.precipitation[idx] : null;
       const code = (h.weather_code && h.weather_code[idx]!=null) ? h.weather_code[idx]
         : (omData.current && omData.current.weather_code);
+      const wind = h.wind_speed_10m ? h.wind_speed_10m[idx] : null;
+      const gust = h.wind_gusts_10m ? h.wind_gusts_10m[idx] : null;
+      const rh = h.relative_humidity_2m ? h.relative_humidity_2m[idx] : null;
+      const cloud = h.cloud_cover ? h.cloud_cover[idx] : null;
+      appleHourCache.push({idx, iso, temp, pop, precip, code, wind, gust, rh, cloud});
       const night = isNightHour(iso);
       const ico = wmoIcon(code, night);
       const popShow = (pop!=null && +pop >= 10) ? (Math.round(+pop) + "%") : "\u00a0";
-      html += `<div class="apple-hour">
+      html += `<div class="apple-hour" data-hi="${i}" role="button" tabindex="0">
         <div class="t">${formatHourLabel(iso, i)}</div>
         <div class="ico">${ico}</div>
         <div class="pop">${popShow}</div>
-        <div class="temp">${temp}°</div>
+        <div class="temp">${temp!=null?temp+"°":"—"}</div>
       </div>`;
     }
     boxH.innerHTML = html;
+    enableDragScroll(boxH);
+
+    boxH.querySelectorAll(".apple-hour").forEach(el=>{
+      const hi = +el.getAttribute("data-hi");
+      el.addEventListener("click", ()=>{
+        if(boxH.__didDrag){ boxH.__didDrag=false; return; }
+        boxH.querySelectorAll(".apple-hour").forEach(x=>x.classList.remove("active"));
+        el.classList.add("active");
+        openAppleSheet(hi);
+      });
+    });
   }catch(err){
     console.warn("renderAppleWx", err);
   }
 }
+
+function openAppleSheetForMinute(rec){
+  // map minute to closest hour index in cache
+  if(!appleHourCache.length){ openAppleSheet(0); return; }
+  let best=0, bestD=1e15;
+  const t = rec && rec.ms ? rec.ms : Date.now();
+  appleHourCache.forEach((h,i)=>{
+    const d = Math.abs(omTimeMs(h.iso) - t);
+    if(d<bestD){ bestD=d; best=i; }
+  });
+  openAppleSheet(best);
+}
+
+window.closeAppleSheet = function(){
+  $("apple-sheet-bg")?.classList.remove("open");
+  hideAppleTip();
+};
+
+window.openAppleSheet = function(hi){
+  const body = $("apple-sheet-body");
+  const bg = $("apple-sheet-bg");
+  const ttl = $("apple-sheet-title");
+  if(!body || !bg || !appleHourCache.length) return;
+  const rec = appleHourCache[Math.max(0, Math.min(appleHourCache.length-1, hi|0))];
+  if(!rec) return;
+
+  const c = omData && omData.current;
+  const d = omData && omData.daily;
+  const h = omData && omData.hourly;
+  const iso = rec.iso;
+  const night = isNightHour(iso);
+  const ico = wmoIcon(rec.code, night);
+  const label = wmoLabel(rec.code);
+  const feels = c && c.apparent_temperature!=null ? Math.round(c.apparent_temperature) : rec.temp;
+
+  // daily hi/lo for "today" (index 1 if past_days=1, else 0)
+  let dayIdx = 0;
+  if(d && d.time){
+    const todayStr = (iso||"").slice(0,10);
+    const found = d.time.findIndex(t => String(t).slice(0,10) === todayStr);
+    if(found>=0) dayIdx = found;
+    else dayIdx = (d.time.length>1 ? 1 : 0);
+  }
+  const hiT = d && d.temperature_2m_max ? Math.round(d.temperature_2m_max[dayIdx]) : "—";
+  const loT = d && d.temperature_2m_min ? Math.round(d.temperature_2m_min[dayIdx]) : "—";
+  const yIdx = Math.max(0, dayIdx-1);
+  const yHi = d && d.temperature_2m_max && d.temperature_2m_max[yIdx]!=null ? Math.round(d.temperature_2m_max[yIdx]) : null;
+  const yLo = d && d.temperature_2m_min && d.temperature_2m_min[yIdx]!=null ? Math.round(d.temperature_2m_min[yIdx]) : null;
+
+  // precip totals last 24h / next 24h from hourly
+  let last24=0, next24=0;
+  if(h && h.precipitation && h.time){
+    const now = Date.now();
+    h.time.forEach((t,i)=>{
+      const ms = omTimeMs(t);
+      const p = +(h.precipitation[i]||0);
+      if(ms >= now - 24*3600*1000 && ms < now) last24 += p;
+      if(ms >= now && ms < now + 24*3600*1000) next24 += p;
+    });
+  }
+
+  const popDay = d && d.precipitation_probability_max ? d.precipitation_probability_max[dayIdx] : rec.pop;
+  const windStr = rec.wind!=null ? Math.round(rec.wind)+" mph" : "—";
+  const gustStr = rec.gust!=null ? Math.round(rec.gust)+" mph" : "—";
+  const rhStr = rec.rh!=null ? Math.round(rec.rh)+"%" : "—";
+  const cloudStr = rec.cloud!=null ? Math.round(rec.cloud)+"%" : "—";
+  const precipStr = rec.precip!=null ? (+rec.precip).toFixed(2)+'"' : "—";
+  const popStr = rec.pop!=null ? Math.round(rec.pop)+"%" : "—";
+
+  // narrative
+  const narrative = `${rec.temp!=null?rec.temp+"°":"—"} at ${formatHourLabel(iso, hi===0?0:1).toLowerCase()==="now"?"now":formatHourLabel(iso,1)} and ${label.toLowerCase()}. `
+    + (c && c.apparent_temperature!=null ? `It feels like about ${feels}°. ` : "")
+    + (rec.pop!=null && rec.pop>=40 ? `Chance of precipitation is ${Math.round(rec.pop)}%. ` : "")
+    + `Today's range is ${loT}° to ${hiT}°.`;
+
+  // comparison bars
+  const allTemps = [loT, hiT, yLo, yHi].filter(x=>x!=null && x!=="—").map(Number);
+  const tMin = allTemps.length ? Math.min(...allTemps)-2 : 30;
+  const tMax = allTemps.length ? Math.max(...allTemps)+2 : 80;
+  const pct = (v)=> Math.max(0, Math.min(100, ((v-tMin)/(tMax-tMin))*100));
+  let compareHtml = "";
+  if(yLo!=null && yHi!=null){
+    compareHtml = `
+      <div class="as-section">Daily Comparison</div>
+      <div class="as-narrative" style="margin-bottom:8px">The high temperature today is ${Math.abs(hiT-yHi)<=2?"similar to":(hiT>yHi?"warmer than":"cooler than")} yesterday.</div>
+      <div class="as-compare">
+        <div class="line"><span class="lab">Today</span>
+          <div class="bar-track"><div class="bar-fill" style="left:${pct(loT)}%;width:${Math.max(4,pct(hiT)-pct(loT))}%"></div></div>
+          <span class="nums">${loT}° – ${hiT}°</span></div>
+        <div class="line"><span class="lab">Yesterday</span>
+          <div class="bar-track"><div class="bar-fill" style="left:${pct(yLo)}%;width:${Math.max(4,pct(yHi)-pct(yLo))}%;opacity:.75"></div></div>
+          <span class="nums">${yLo}° – ${yHi}°</span></div>
+      </div>`;
+  }
+
+  // mini temp spark from surrounding hours
+  const sparkId = "as-spark-"+Date.now();
+
+  body.innerHTML = `
+    <div style="font-size:12px;color:rgba(235,235,245,.5);margin-bottom:6px">${esc(formatHourFull(iso))}</div>
+    <div class="as-now"><span class="big">${rec.temp!=null?rec.temp+"°":"—"}</span><span class="ico">${ico}</span></div>
+    <div class="as-hl">H:${hiT}° L:${loT}° · ${esc(label)}</div>
+
+    <div class="as-metrics">
+      <div class="as-metric"><div class="lab">Precip chance</div><div class="val" style="color:#5ac8fa">${popStr}</div></div>
+      <div class="as-metric"><div class="lab">Precip amount</div><div class="val">${precipStr}</div></div>
+      <div class="as-metric"><div class="lab">Wind</div><div class="val">${windStr}</div></div>
+      <div class="as-metric"><div class="lab">Gusts</div><div class="val">${gustStr}</div></div>
+      <div class="as-metric"><div class="lab">Humidity</div><div class="val">${rhStr}</div></div>
+      <div class="as-metric"><div class="lab">Cloud cover</div><div class="val">${cloudStr}</div></div>
+    </div>
+
+    <div class="as-section">Chance of Precipitation</div>
+    <div class="as-sub">Selected hour · day's max ${popDay!=null?Math.round(popDay)+"%":"—"}</div>
+    <div class="as-spark"><canvas id="${sparkId}" width="340" height="72"></canvas></div>
+
+    <div class="as-section">Precipitation Totals</div>
+    <div class="as-row"><span class="k">Last 24 hours</span><span class="v">${last24.toFixed(2)}"</span></div>
+    <div class="as-row"><span class="k">Next 24 hours</span><span class="v">${next24.toFixed(2)}"</span></div>
+
+    <div class="as-section">Forecast</div>
+    <div class="as-narrative">${esc(narrative)}</div>
+
+    ${compareHtml}
+
+    <div class="as-about"><strong style="color:rgba(235,235,245,.7)">About Feels Like</strong><br>
+      Feels Like conveys how warm or cold it feels and can differ from the actual temperature.
+      It is affected by humidity, sunlight, and wind.</div>
+  `;
+
+  if(ttl) ttl.textContent = "Conditions";
+  bg.classList.add("open");
+
+  // draw pop spark around selected hour
+  requestAnimationFrame(()=>{
+    try{
+      const canvas = document.getElementById(sparkId);
+      if(!canvas || !h || !h.precipitation_probability) return;
+      const ctx = canvas.getContext("2d");
+      const W = canvas.width, H = canvas.height;
+      ctx.clearRect(0,0,W,H);
+      const start = Math.max(0, rec.idx - 6);
+      const end = Math.min(h.time.length, rec.idx + 7);
+      const pts = [];
+      for(let i=start;i<end;i++){
+        pts.push({x: i-start, y: h.precipitation_probability[i]??0, sel: i===rec.idx});
+      }
+      if(pts.length<2) return;
+      const maxX = pts.length-1;
+      const pad=8;
+      ctx.strokeStyle="rgba(90,200,250,.85)";
+      ctx.lineWidth=2;
+      ctx.beginPath();
+      pts.forEach((p,i)=>{
+        const x = pad + (p.x/maxX)*(W-pad*2);
+        const y = H - pad - (p.y/100)*(H-pad*2);
+        if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+      });
+      ctx.stroke();
+      // selected point
+      const sel = pts.find(p=>p.sel) || pts[0];
+      const sx = pad + (sel.x/maxX)*(W-pad*2);
+      const sy = H - pad - (sel.y/100)*(H-pad*2);
+      ctx.fillStyle="#fff";
+      ctx.beginPath(); ctx.arc(sx,sy,4,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle="rgba(90,200,250,.15)";
+      ctx.fillRect(sx, pad, W-sx-pad, H-pad*2);
+    }catch(e){}
+  });
+};
+
+document.addEventListener("keydown", e=>{
+  if(e.key==="Escape") closeAppleSheet();
+});

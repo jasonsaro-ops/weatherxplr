@@ -207,6 +207,7 @@
   gap:10px;
   min-height:0;
   overflow:hidden;
+  position:relative;
 }
 .apple-card{
   background:rgba(28,32,42,.92);
@@ -227,23 +228,39 @@
   color:rgba(235,235,245,.55);
   margin:0 0 10px;
 }
+.apple-minutely-wrap{position:relative}
 .apple-minutely{
   display:flex;
   align-items:flex-end;
-  gap:2px;
-  height:52px;
-  min-height:52px;
-  padding:0 2px;
+  gap:3px;
+  height:56px;
+  min-height:56px;
+  padding:0 2px 0;
+  cursor:default;
 }
 .apple-minutely .bar{
   flex:1;
-  min-width:2px;
-  border-radius:2px 2px 0 0;
+  min-width:4px;
+  border-radius:3px 3px 0 0;
   background:linear-gradient(180deg,#7dd3fc 0%,#38bdf8 40%,#0ea5e9 100%);
-  opacity:.92;
-  transition:height .25s ease;
+  opacity:.9;
+  transition:transform .15s ease, opacity .15s ease, filter .15s ease, height .25s ease;
+  cursor:pointer;
+  transform-origin:bottom center;
 }
-.apple-minutely .bar.dry{background:rgba(148,163,184,.35);opacity:1;min-height:4px}
+.apple-minutely .bar:hover,
+.apple-minutely .bar.hot{
+  opacity:1;
+  transform:scaleY(1.06);
+  filter:brightness(1.15);
+  box-shadow:0 0 10px rgba(56,189,248,.45);
+}
+.apple-minutely .bar.dry{
+  background:rgba(148,163,184,.32);
+  opacity:1;
+  min-height:4px;
+}
+.apple-minutely .bar.dry:hover{background:rgba(148,163,184,.5);filter:none;box-shadow:none}
 .apple-minutely-labels{
   display:flex;
   justify-content:space-between;
@@ -253,9 +270,28 @@
   font-family:var(--font-mono);
   letter-spacing:.02em;
 }
+.apple-tip{
+  position:absolute;
+  z-index:20;
+  pointer-events:none;
+  background:rgba(22,24,32,.96);
+  border:1px solid rgba(255,255,255,.12);
+  color:#f5f5f7;
+  font-size:11px;
+  font-weight:500;
+  padding:6px 10px;
+  border-radius:8px;
+  box-shadow:0 6px 20px rgba(0,0,0,.4);
+  white-space:nowrap;
+  opacity:0;
+  transform:translate(-50%,-110%);
+  transition:opacity .12s ease;
+}
+.apple-tip.on{opacity:1}
 .apple-hourly-hd{
   display:flex;
   align-items:center;
+  justify-content:space-between;
   gap:6px;
   font-size:11px;
   font-weight:600;
@@ -264,20 +300,35 @@
   color:rgba(235,235,245,.55);
   margin:0 0 8px;
 }
-.apple-hourly-hd i{font-size:11px;opacity:.7}
+.apple-hourly-hd .hint{font-size:10px;font-weight:400;letter-spacing:0;text-transform:none;opacity:.7}
 .apple-hourly{
   display:flex;
   gap:0;
   overflow-x:auto;
+  overflow-y:hidden;
   -webkit-overflow-scrolling:touch;
-  padding-bottom:2px;
+  padding-bottom:4px;
   scrollbar-width:none;
+  cursor:grab;
 }
-.apple-hourly::-webkit-scrollbar{display:none}
+.apple-hourly:active{cursor:grabbing}
+.apple-hourly::-webkit-scrollbar{display:none;width:0;height:0}
 .apple-hour{
-  flex:0 0 52px;
+  flex:0 0 54px;
   text-align:center;
-  padding:2px 4px;
+  padding:6px 4px;
+  border-radius:12px;
+  cursor:pointer;
+  transition:background .15s ease, transform .15s ease;
+  user-select:none;
+}
+.apple-hour:hover{
+  background:rgba(255,255,255,.06);
+  transform:translateY(-1px);
+}
+.apple-hour.active{
+  background:rgba(90,200,250,.12);
+  outline:1px solid rgba(90,200,250,.25);
 }
 .apple-hour .t{
   font-size:12px;
@@ -308,6 +359,172 @@
   letter-spacing:-.02em;
 }
 .windy-right .windy-map{flex:1 1 0;min-height:80px}
+
+/* Apple Conditions floating sheet */
+.apple-sheet-bg{
+  display:none;
+  position:fixed;
+  inset:0;
+  z-index:9000;
+  background:rgba(0,0,0,.45);
+  backdrop-filter:blur(6px);
+  -webkit-backdrop-filter:blur(6px);
+  align-items:center;
+  justify-content:center;
+  padding:16px;
+}
+.apple-sheet-bg.open{display:flex}
+.apple-sheet{
+  width:min(380px,94vw);
+  max-height:min(88vh,720px);
+  overflow:hidden;
+  display:flex;
+  flex-direction:column;
+  background:rgba(28,30,36,.96);
+  border:1px solid rgba(255,255,255,.08);
+  border-radius:22px;
+  box-shadow:0 24px 64px rgba(0,0,0,.55);
+  color:#f5f5f7;
+}
+.apple-sheet-hd{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  padding:14px 16px 10px;
+  position:relative;
+  flex-shrink:0;
+  border-bottom:1px solid rgba(255,255,255,.06);
+}
+.apple-sheet-hd .ttl{
+  font-size:13px;
+  font-weight:600;
+  letter-spacing:.02em;
+}
+.apple-sheet-hd .close{
+  position:absolute;
+  right:12px;top:10px;
+  width:28px;height:28px;
+  border-radius:50%;
+  border:none;
+  background:rgba(255,255,255,.1);
+  color:#fff;
+  font-size:16px;
+  cursor:pointer;
+  line-height:1;
+}
+.apple-sheet-hd .close:hover{background:rgba(255,255,255,.18)}
+.apple-sheet-body{
+  overflow-y:auto;
+  padding:14px 16px 20px;
+  scrollbar-width:none;
+  flex:1;
+  min-height:0;
+}
+.apple-sheet-body::-webkit-scrollbar{display:none}
+.as-now{
+  display:flex;
+  align-items:baseline;
+  gap:10px;
+  margin-bottom:4px;
+}
+.as-now .big{font-size:42px;font-weight:300;letter-spacing:-.03em;line-height:1}
+.as-now .ico{font-size:28px}
+.as-hl{font-size:13px;color:rgba(235,235,245,.55);margin-bottom:14px}
+.as-section{margin:16px 0 8px;font-size:15px;font-weight:600}
+.as-sub{font-size:12px;color:rgba(235,235,245,.5);margin:0 0 8px;text-transform:uppercase;letter-spacing:.04em}
+.as-row{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  padding:10px 0;
+  border-bottom:1px solid rgba(255,255,255,.06);
+  font-size:14px;
+}
+.as-row .k{color:rgba(235,235,245,.65)}
+.as-row .v{color:#5ac8fa;font-weight:500}
+.as-narrative{
+  font-size:14px;
+  line-height:1.45;
+  color:rgba(235,235,245,.85);
+  margin:8px 0 4px;
+}
+.as-compare{margin-top:6px}
+.as-compare .line{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  margin:8px 0;
+  font-size:13px;
+}
+.as-compare .lab{width:70px;color:rgba(235,235,245,.6)}
+.as-compare .bar-track{
+  flex:1;
+  height:6px;
+  border-radius:3px;
+  background:rgba(255,255,255,.08);
+  position:relative;
+  overflow:hidden;
+}
+.as-compare .bar-fill{
+  position:absolute;
+  top:0;bottom:0;
+  border-radius:3px;
+  background:linear-gradient(90deg,#5ac8fa,#a8e6cf,#f5d76e);
+}
+.as-compare .nums{width:72px;text-align:right;font-variant-numeric:tabular-nums;color:rgba(235,235,245,.75)}
+.as-about{
+  font-size:12px;
+  line-height:1.5;
+  color:rgba(235,235,245,.5);
+  margin-top:12px;
+}
+.as-spark{
+  height:72px;
+  width:100%;
+  margin:8px 0 4px;
+  border-radius:10px;
+  background:rgba(0,0,0,.2);
+  position:relative;
+}
+.as-spark canvas{width:100%;height:100%;display:block}
+.as-toggle{
+  display:flex;
+  background:rgba(255,255,255,.08);
+  border-radius:20px;
+  padding:3px;
+  margin:10px 0 6px;
+  width:fit-content;
+}
+.as-toggle button{
+  border:none;
+  background:transparent;
+  color:rgba(235,235,245,.6);
+  font-size:13px;
+  font-weight:500;
+  padding:6px 16px;
+  border-radius:16px;
+  cursor:pointer;
+}
+.as-toggle button.on{
+  background:rgba(255,255,255,.16);
+  color:#fff;
+}
+.as-metrics{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:8px;
+  margin:10px 0;
+}
+.as-metric{
+  background:rgba(255,255,255,.04);
+  border:1px solid rgba(255,255,255,.06);
+  border-radius:12px;
+  padding:10px 12px;
+}
+.as-metric .lab{font-size:11px;color:rgba(235,235,245,.5);margin-bottom:4px}
+.as-metric .val{font-size:18px;font-weight:500}
+
 
 
 
@@ -485,7 +702,7 @@
             <div class="apple-minutely-labels"><span>Now</span><span>15m</span><span>30m</span><span>45m</span><span>60m</span></div>
           </div>
           <div class="apple-card">
-            <div class="apple-hourly-hd"><i class="fa-regular fa-clock"></i> Hourly Forecast</div>
+            <div class="apple-hourly-hd"><span><i class="fa-regular fa-clock"></i> Hourly Forecast</span><span class="hint">swipe · click for details</span></div>
             <div class="apple-hourly" id="apple-hourly"></div>
           </div>
         </div>
@@ -526,5 +743,17 @@
 <div class="modal-bg" id="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal" id="modal"><div class="modal-hd"><span id="modal-title">Detail</span><span class="modal-x" onclick="closeModal()"><i class="fa-solid fa-xmark"></i></span></div><div class="modal-bd" id="modal-body"></div></div></div>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script src="app.js?v=20261121v"></script>
+
+<div class="apple-sheet-bg" id="apple-sheet-bg" onclick="if(event.target===this)closeAppleSheet()">
+  <div class="apple-sheet" role="dialog" aria-modal="true">
+    <div class="apple-sheet-hd">
+      <span class="ttl" id="apple-sheet-title">Conditions</span>
+      <button type="button" class="close" onclick="closeAppleSheet()" aria-label="Close">×</button>
+    </div>
+    <div class="apple-sheet-body" id="apple-sheet-body"></div>
+  </div>
+</div>
+<div class="apple-tip" id="apple-tip"></div>
+
 </body>
 </html>
