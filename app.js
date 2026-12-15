@@ -1321,7 +1321,7 @@ function showAppleTip(el, text){
   const r = el.getBoundingClientRect();
   tip.textContent = text;
   tip.style.left = (r.left + r.width/2) + "px";
-  tip.style.top = r.top + "px";
+  tip.style.top = Math.max(8, r.top) + "px";
   tip.classList.add("on");
 }
 function hideAppleTip(){
@@ -1334,18 +1334,18 @@ function enableDragScroll(el){
   el.__dragScroll = true;
   let down=false, startX=0, startScroll=0, moved=false;
   el.addEventListener("pointerdown", e=>{
+    // only start drag from empty padding, still allow on children
     down=true; moved=false; startX=e.clientX; startScroll=el.scrollLeft;
-    el.setPointerCapture?.(e.pointerId);
+    try{ el.setPointerCapture(e.pointerId); }catch(_){}
   });
   el.addEventListener("pointermove", e=>{
     if(!down) return;
     const dx = e.clientX - startX;
-    if(Math.abs(dx)>4) moved=true;
-    el.scrollLeft = startScroll - dx;
+    if(Math.abs(dx)>6){ moved=true; el.__didDrag = true; }
+    if(moved) el.scrollLeft = startScroll - dx;
   });
-  el.addEventListener("pointerup", ()=>{ down=false; el.__didDrag = moved; });
-  el.addEventListener("pointercancel", ()=>{ down=false; });
-  // wheel horizontal
+  el.addEventListener("pointerup", ()=>{ down=false; setTimeout(()=>{ el.__didDrag=false; }, 40); });
+  el.addEventListener("pointercancel", ()=>{ down=false; el.__didDrag=false; });
   el.addEventListener("wheel", e=>{
     if(Math.abs(e.deltaY) > Math.abs(e.deltaX)){
       el.scrollLeft += e.deltaY;
@@ -1468,11 +1468,13 @@ function renderAppleWx(){
 
     boxH.querySelectorAll(".apple-hour").forEach(el=>{
       const hi = +el.getAttribute("data-hi");
-      el.addEventListener("click", ()=>{
-        if(boxH.__didDrag){ boxH.__didDrag=false; return; }
+      el.addEventListener("click", (e)=>{
+        if(boxH.__didDrag){ return; }
+        e.preventDefault();
+        e.stopPropagation();
         boxH.querySelectorAll(".apple-hour").forEach(x=>x.classList.remove("active"));
         el.classList.add("active");
-        openAppleSheet(hi);
+        try{ openAppleSheet(hi); }catch(err){ console.warn("openAppleSheet", err); }
       });
     });
   }catch(err){
