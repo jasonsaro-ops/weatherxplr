@@ -9,6 +9,7 @@ Local WeatherXplr board for Conshohocken / ZIP 19428 (SE-PA, PHI CWA).
 
 ## Features
 - Dual Windy embeds (layer selectors)
+- **Apple Weather–style** next-hour precipitation intensity bars + hourly forecast strip (bottom of center column 2)
 - NWS alerts for **19428 + Southeastern PA** only (no NJ/DE)
 - Current conditions (Open-Meteo) + 48h sparklines (temp / PoP / wind)
 - Air quality (Open-Meteo) + 48h AQI / PM2.5 sparklines

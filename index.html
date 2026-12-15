@@ -189,12 +189,125 @@
 .windy-right{display:flex;flex-direction:column;min-height:0}
 .windy-right .windy-map{flex:1;position:relative;min-height:0;display:flex;flex-direction:column}
 .windy-right .windy-map iframe{width:100%;flex:1;border:none;min-height:0}
-.alerts-pane{flex:0 0 42%;min-height:160px;max-height:48%;overflow:hidden;display:flex;flex-direction:column;background:var(--panel);border-top:1px solid var(--line)}
+.alerts-pane{flex:0 0 28%;min-height:100px;max-height:32%;overflow:hidden;display:flex;flex-direction:column;background:var(--panel);border-top:1px solid var(--line)}
 .alerts-pane-hd{display:flex;align-items:center;justify-content:space-between;padding:6px 10px;border-bottom:1px solid var(--line);flex-shrink:0}
 .alerts-pane-hd h3{font-family:var(--font-mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--cyan);margin:0}
 .alerts-pane-body{flex:1;overflow-y:auto;overflow-x:hidden;padding:6px 8px;min-height:0;-webkit-overflow-scrolling:touch}
 .alerts-pane-body .alert-item{margin-bottom:6px}
-/* Alerts list only scrolls — maps and header stay fixed */}
+/* Alerts list only scrolls — maps and header stay fixed */
+
+/* Apple Weather–style precip + hourly (bottom of column 2) */
+.apple-wx{
+  flex:0 0 auto;
+  background:var(--panel);
+  border-top:1px solid var(--line);
+  padding:10px 12px 12px;
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  min-height:0;
+  overflow:hidden;
+}
+.apple-card{
+  background:rgba(28,32,42,.92);
+  border:1px solid rgba(255,255,255,.06);
+  border-radius:16px;
+  padding:12px 14px 10px;
+  box-shadow:0 4px 20px rgba(0,0,0,.25);
+}
+.apple-card-title{
+  font-size:13px;
+  font-weight:600;
+  color:#f5f5f7;
+  letter-spacing:-.01em;
+  margin:0 0 2px;
+}
+.apple-card-sub{
+  font-size:12px;
+  color:rgba(235,235,245,.55);
+  margin:0 0 10px;
+}
+.apple-minutely{
+  display:flex;
+  align-items:flex-end;
+  gap:2px;
+  height:52px;
+  padding:0 2px;
+}
+.apple-minutely .bar{
+  flex:1;
+  min-width:2px;
+  border-radius:2px 2px 0 0;
+  background:linear-gradient(180deg,#7dd3fc 0%,#38bdf8 40%,#0ea5e9 100%);
+  opacity:.92;
+  transition:height .25s ease;
+}
+.apple-minutely .bar.dry{background:rgba(148,163,184,.22);opacity:1}
+.apple-minutely-labels{
+  display:flex;
+  justify-content:space-between;
+  margin-top:6px;
+  font-size:10px;
+  color:rgba(235,235,245,.45);
+  font-family:var(--font-mono);
+  letter-spacing:.02em;
+}
+.apple-hourly-hd{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  font-size:11px;
+  font-weight:600;
+  letter-spacing:.06em;
+  text-transform:uppercase;
+  color:rgba(235,235,245,.55);
+  margin:0 0 8px;
+}
+.apple-hourly-hd i{font-size:11px;opacity:.7}
+.apple-hourly{
+  display:flex;
+  gap:0;
+  overflow-x:auto;
+  -webkit-overflow-scrolling:touch;
+  padding-bottom:2px;
+  scrollbar-width:none;
+}
+.apple-hourly::-webkit-scrollbar{display:none}
+.apple-hour{
+  flex:0 0 52px;
+  text-align:center;
+  padding:2px 4px;
+}
+.apple-hour .t{
+  font-size:12px;
+  font-weight:500;
+  color:rgba(235,235,245,.7);
+  margin-bottom:6px;
+}
+.apple-hour .ico{
+  font-size:20px;
+  line-height:1;
+  margin-bottom:4px;
+  height:24px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+.apple-hour .pop{
+  font-size:11px;
+  font-weight:600;
+  color:#5ac8fa;
+  margin-bottom:4px;
+  min-height:14px;
+}
+.apple-hour .temp{
+  font-size:15px;
+  font-weight:500;
+  color:#f5f5f7;
+  letter-spacing:-.02em;
+}
+.windy-right .windy-map{flex:1 1 0;min-height:80px}
+
 
 
 .aqi-bar-wrap{margin-top:4px}
@@ -362,6 +475,18 @@
             <span class="chip" id="chip-alerts-local" style="font-size:9px">0</span>
           </div>
           <div class="alerts-pane-body" id="alerts-list"><span style="color:var(--text-dim)">Loading alerts…</span></div>
+        </div>
+        <div class="apple-wx" id="apple-wx">
+          <div class="apple-card" id="apple-minutely-card">
+            <div class="apple-card-title" id="apple-precip-title">Precipitation</div>
+            <div class="apple-card-sub" id="apple-precip-sub">Next hour</div>
+            <div class="apple-minutely" id="apple-minutely"></div>
+            <div class="apple-minutely-labels"><span>Now</span><span>15m</span><span>30m</span><span>45m</span><span>60m</span></div>
+          </div>
+          <div class="apple-card">
+            <div class="apple-hourly-hd"><i class="fa-regular fa-clock"></i> Hourly Forecast</div>
+            <div class="apple-hourly" id="apple-hourly"></div>
+          </div>
         </div>
       </div>
     </div>

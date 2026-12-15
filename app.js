@@ -379,7 +379,8 @@ async function fetchOpenMeteo(){
   try{
     const u=`https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}`+
       `&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m`+
-      `&hourly=temperature_2m,relative_humidity_2m,precipitation_probability,precipitation,pressure_msl,wind_speed_10m,wind_gusts_10m,cloud_cover`+
+      `&hourly=temperature_2m,relative_humidity_2m,precipitation_probability,precipitation,weather_code,pressure_msl,wind_speed_10m,wind_gusts_10m,cloud_cover`+
+      `&minutely_15=precipitation,weather_code`+
       `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,wind_gusts_10m_max,sunrise,sunset`+
       `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&forecast_days=10`;
     const r=await fetchT(u,{},15000);
@@ -391,6 +392,7 @@ async function fetchOpenMeteo(){
     renderSparks();
     renderLeftHistory();
     renderModelCards();
+    renderAppleWx();
   }catch(e){
     console.warn("Open-Meteo",e);
     setFeed("om",false);
@@ -1243,3 +1245,97 @@ function setSample(lat, lon, presetKey){
   fetchTides().catch(()=>{});
 }
 
+
+
+/* ========== Apple Weather–style next-hour precip + hourly strip ========== */
+function wmoIcon(code, isNight){
+  const c = code==null ? -1 : +code;
+  if(c===0) return isNight ? "🌙" : "☀️";
+  if(c===1) return isNight ? "🌙" : "🌤";
+  if(c===2) return "⛅";
+  if(c===3) return "☁️";
+  if(c===45||c===48) return "🌫";
+  if(c===51||c===53||c===55||c===56||c===57) return "🌦";
+  if(c===61||c===63||c===65||c===66||c===67||c===80||c===81||c===82) return "🌧";
+  if(c===71||c===73||c===75||c===77||c===85||c===86) return "❄️";
+  if(c===95||c===96||c===99) return "⛈";
+  return "☁️";
+}
+function isNightHour(iso){
+  try{
+    const h = new Date(iso).getHours();
+    return h < 6 || h >= 19;
+  }catch(e){ return false; }
+}
+function formatHourLabel(iso, idx){
+  if(idx===0) return "Now";
+  try{
+    const d = new Date(iso);
+    let h = d.getHours();
+    const ampm = h>=12 ? "PM" : "AM";
+    h = h % 12; if(h===0) h=12;
+    return h + ampm;
+  }catch(e){ return "—"; }
+}
+function renderAppleWx(){
+  const boxM = $("apple-minutely");
+  const boxH = $("apple-hourly");
+  if(!boxM || !boxH || !omData) return;
+
+  const m = omData.minutely_15;
+  let vals = [];
+  if(m && m.precipitation && m.time){
+    const n = Math.min(8, m.precipitation.length);
+    const raw = m.precipitation.slice(0, n).map(v => v==null ? 0 : Math.max(0, +v));
+    raw.forEach(v => { vals.push(v, v, v); });
+  } else if(omData.hourly && omData.hourly.precipitation){
+    const p0 = Math.max(0, +(omData.hourly.precipitation[0]||0));
+    const p1 = Math.max(0, +(omData.hourly.precipitation[1]||0));
+    for(let i=0;i<12;i++){
+      const t = i/11;
+      vals.push(p0*(1-t) + p1*t);
+    }
+  } else {
+    vals = new Array(12).fill(0);
+  }
+
+  const maxV = Math.max(0.02, ...vals);
+  const anyRain = vals.some(v => v > 0.001);
+  const title = $("apple-precip-title");
+  const sub = $("apple-precip-sub");
+  if(title) title.textContent = anyRain ? "Rain Forecasted" : "No Precipitation Expected";
+  if(sub) sub.textContent = anyRain ? "Rain for the next hour." : "Dry for the next hour.";
+
+  boxM.innerHTML = vals.map(v => {
+    const h = Math.max(4, Math.round((v / maxV) * 48));
+    const dry = v < 0.001;
+    return `<div class="bar${dry?" dry":""}" style="height:${h}px" title="${v.toFixed(3)} in"></div>`;
+  }).join("");
+
+  const h = omData.hourly;
+  if(!h || !h.time){ boxH.innerHTML = ""; return; }
+  const now = Date.now();
+  let start = 0;
+  for(let i=0;i<h.time.length;i++){
+    if(new Date(h.time[i]).getTime() >= now - 35*60*1000){ start=i; break; }
+  }
+  const nH = Math.min(12, h.time.length - start);
+  let html = "";
+  for(let i=0;i<nH;i++){
+    const idx = start + i;
+    const iso = h.time[idx];
+    const temp = h.temperature_2m ? Math.round(h.temperature_2m[idx]) : "—";
+    const pop = h.precipitation_probability ? h.precipitation_probability[idx] : null;
+    const code = h.weather_code ? h.weather_code[idx] : (omData.current && omData.current.weather_code);
+    const night = isNightHour(iso);
+    const ico = wmoIcon(code, night);
+    const popShow = (pop!=null && pop>=10) ? (pop + "%") : "";
+    html += `<div class="apple-hour">
+      <div class="t">${formatHourLabel(iso, i)}</div>
+      <div class="ico">${ico}</div>
+      <div class="pop">${popShow}</div>
+      <div class="temp">${temp}°</div>
+    </div>`;
+  }
+  boxH.innerHTML = html;
+}
