@@ -1334,18 +1334,22 @@ function enableDragScroll(el){
   el.__dragScroll = true;
   let down=false, startX=0, startScroll=0, moved=false;
   el.addEventListener("pointerdown", e=>{
-    // only start drag from empty padding, still allow on children
-    down=true; moved=false; startX=e.clientX; startScroll=el.scrollLeft;
-    try{ el.setPointerCapture(e.pointerId); }catch(_){}
+    // Do NOT setPointerCapture — it blocks click on child hour cells
+    down=true; moved=false; el.__didDrag=false;
+    startX=e.clientX; startScroll=el.scrollLeft;
   });
   el.addEventListener("pointermove", e=>{
     if(!down) return;
     const dx = e.clientX - startX;
-    if(Math.abs(dx)>6){ moved=true; el.__didDrag = true; }
-    if(moved) el.scrollLeft = startScroll - dx;
+    if(Math.abs(dx)>8){
+      moved=true;
+      el.__didDrag = true;
+      el.scrollLeft = startScroll - dx;
+    }
   });
-  el.addEventListener("pointerup", ()=>{ down=false; setTimeout(()=>{ el.__didDrag=false; }, 40); });
-  el.addEventListener("pointercancel", ()=>{ down=false; el.__didDrag=false; });
+  const end = ()=>{ down=false; if(moved) setTimeout(()=>{ el.__didDrag=false; }, 80); else el.__didDrag=false; };
+  el.addEventListener("pointerup", end);
+  el.addEventListener("pointercancel", end);
   el.addEventListener("wheel", e=>{
     if(Math.abs(e.deltaY) > Math.abs(e.deltaX)){
       el.scrollLeft += e.deltaY;
@@ -1456,7 +1460,7 @@ function renderAppleWx(){
       const night = isNightHour(iso);
       const ico = wmoIcon(code, night);
       const popShow = (pop!=null && +pop >= 10) ? (Math.round(+pop) + "%") : "\u00a0";
-      html += `<div class="apple-hour" data-hi="${i}" role="button" tabindex="0">
+      html += `<div class="apple-hour" data-hi="${i}" role="button" tabindex="0" onclick="window.openAppleSheet(${i})">
         <div class="t">${formatHourLabel(iso, i)}</div>
         <div class="ico">${ico}</div>
         <div class="pop">${popShow}</div>
@@ -1467,15 +1471,11 @@ function renderAppleWx(){
     enableDragScroll(boxH);
 
     boxH.querySelectorAll(".apple-hour").forEach(el=>{
-      const hi = +el.getAttribute("data-hi");
       el.addEventListener("click", (e)=>{
-        if(boxH.__didDrag){ return; }
-        e.preventDefault();
-        e.stopPropagation();
+        if(boxH.__didDrag){ e.preventDefault(); e.stopPropagation(); return; }
         boxH.querySelectorAll(".apple-hour").forEach(x=>x.classList.remove("active"));
         el.classList.add("active");
-        try{ openAppleSheet(hi); }catch(err){ console.warn("openAppleSheet", err); }
-      });
+      }, true);
     });
   }catch(err){
     console.warn("renderAppleWx", err);
@@ -1495,17 +1495,31 @@ function openAppleSheetForMinute(rec){
 }
 
 window.closeAppleSheet = function(){
-  $("apple-sheet-bg")?.classList.remove("open");
+  const bg = $("apple-sheet-bg");
+  if(bg){ bg.classList.remove("open"); bg.style.display = ""; }
   hideAppleTip();
 };
 
 window.openAppleSheet = function(hi){
+  try{
   const body = $("apple-sheet-body");
   const bg = $("apple-sheet-bg");
   const ttl = $("apple-sheet-title");
-  if(!body || !bg || !appleHourCache.length) return;
+  if(!body || !bg){
+    console.warn("Apple sheet DOM missing");
+    return;
+  }
+  if(!appleHourCache.length){
+    body.innerHTML = '<div class="as-narrative">Hourly data not loaded yet. Wait a moment and try again.</div>';
+    bg.classList.add("open");
+    bg.style.display = "flex";
+    return;
+  }
   const rec = appleHourCache[Math.max(0, Math.min(appleHourCache.length-1, hi|0))];
-  if(!rec) return;
+  if(!rec){
+    console.warn("No hour record", hi);
+    return;
+  }
 
   const c = omData && omData.current;
   const d = omData && omData.daily;
@@ -1613,6 +1627,7 @@ window.openAppleSheet = function(hi){
 
   if(ttl) ttl.textContent = "Conditions";
   bg.classList.add("open");
+  bg.style.display = "flex";
 
   // draw pop spark around selected hour
   requestAnimationFrame(()=>{
@@ -1650,6 +1665,13 @@ window.openAppleSheet = function(hi){
       ctx.fillRect(sx, pad, W-sx-pad, H-pad*2);
     }catch(e){}
   });
+  }catch(err){
+    console.warn("openAppleSheet failed", err);
+    const bg = $("apple-sheet-bg");
+    const body = $("apple-sheet-body");
+    if(body) body.innerHTML = '<div class="as-narrative">Could not load conditions for this hour.</div>';
+    if(bg){ bg.classList.add("open"); bg.style.display="flex"; }
+  }
 };
 
 document.addEventListener("keydown", e=>{
