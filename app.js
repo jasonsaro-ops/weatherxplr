@@ -860,6 +860,7 @@ async function refreshAll(){
     fetchTides().catch(e=>console.warn(e)),
   ]);
   try{ await fetchHydro(); }catch(e){}
+  try{ renderAppleWx(); }catch(e){ console.warn("apple wx", e); }
   if($("chip-sync")) $("chip-sync").textContent="SYNC "+new Date().toLocaleTimeString("en-US",{hour12:false,timeZone:"America/New_York"});
 }
 
@@ -1247,6 +1248,7 @@ function setSample(lat, lon, presetKey){
 
 
 
+
 /* ========== Apple Weather–style next-hour precip + hourly strip ========== */
 function wmoIcon(code, isNight){
   const c = code==null ? -1 : +code;
@@ -1277,65 +1279,116 @@ function formatHourLabel(iso, idx){
     return h + ampm;
   }catch(e){ return "—"; }
 }
+/** Parse Open-Meteo local ISO (no Z) using API utc_offset_seconds when available. */
+function omTimeMs(iso){
+  if(iso==null) return NaN;
+  if(typeof iso === "number") return iso < 1e12 ? iso*1000 : iso; // unix sec or ms
+  // If already has zone, Date can parse
+  if(/Z|[+-]\d\d:\d\d$/.test(iso)) return new Date(iso).getTime();
+  // Treat as local wall time in the forecast timezone
+  const off = (omData && typeof omData.utc_offset_seconds === "number") ? omData.utc_offset_seconds : (-5*3600);
+  // iso like 2026-12-15T18:00 or 2026-12-15T18:00:00
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);
+  if(!m) return new Date(iso).getTime();
+  const y=+m[1], mo=+m[2]-1, d=+m[3], h=+m[4], mi=+m[5], s=+(m[6]||0);
+  // Build UTC ms corresponding to that wall time at given offset
+  return Date.UTC(y, mo, d, h, mi, s) - off*1000;
+}
+/** Find first index in time array at or after Date.now() (with small lookback). */
+function indexAtOrAfter(times, lookbackMs){
+  if(!times || !times.length) return 0;
+  const target = Date.now() - (lookbackMs||0);
+  for(let i=0;i<times.length;i++){
+    const t = omTimeMs(times[i]);
+    if(!isNaN(t) && t >= target) return i;
+  }
+  return Math.max(0, times.length-1);
+}
 function renderAppleWx(){
-  const boxM = $("apple-minutely");
-  const boxH = $("apple-hourly");
-  if(!boxM || !boxH || !omData) return;
-
-  const m = omData.minutely_15;
-  let vals = [];
-  if(m && m.precipitation && m.time){
-    const n = Math.min(8, m.precipitation.length);
-    const raw = m.precipitation.slice(0, n).map(v => v==null ? 0 : Math.max(0, +v));
-    raw.forEach(v => { vals.push(v, v, v); });
-  } else if(omData.hourly && omData.hourly.precipitation){
-    const p0 = Math.max(0, +(omData.hourly.precipitation[0]||0));
-    const p1 = Math.max(0, +(omData.hourly.precipitation[1]||0));
-    for(let i=0;i<12;i++){
-      const t = i/11;
-      vals.push(p0*(1-t) + p1*t);
+  try{
+    const boxM = $("apple-minutely");
+    const boxH = $("apple-hourly");
+    if(!boxM || !boxH) return;
+    if(!omData){
+      boxM.innerHTML = "";
+      boxH.innerHTML = '<span style="color:var(--text-dim);font-size:11px;padding:8px">Loading forecast…</span>';
+      return;
     }
-  } else {
-    vals = new Array(12).fill(0);
-  }
 
-  const maxV = Math.max(0.02, ...vals);
-  const anyRain = vals.some(v => v > 0.001);
-  const title = $("apple-precip-title");
-  const sub = $("apple-precip-sub");
-  if(title) title.textContent = anyRain ? "Rain Forecasted" : "No Precipitation Expected";
-  if(sub) sub.textContent = anyRain ? "Rain for the next hour." : "Dry for the next hour.";
+    // --- Next hour: minutely_15 from NOW ---
+    const m = omData.minutely_15;
+    let vals = [];
+    if(m && Array.isArray(m.precipitation) && Array.isArray(m.time) && m.time.length){
+      const start = indexAtOrAfter(m.time, 5*60*1000); // 5 min lookback
+      // next ~60 minutes = 4 steps of 15m; take 5 for a bit of buffer
+      const n = Math.min(5, m.precipitation.length - start);
+      const raw = [];
+      for(let i=0;i<n;i++){
+        const v = m.precipitation[start+i];
+        raw.push(v==null ? 0 : Math.max(0, +v));
+      }
+      // expand each 15-min slot into 3 bars for denser Apple-like chart
+      raw.forEach(v => { vals.push(v, v, v); });
+      if(vals.length < 8){
+        while(vals.length < 12) vals.push(0);
+      }
+    } else if(omData.hourly && Array.isArray(omData.hourly.precipitation)){
+      const hs = indexAtOrAfter(omData.hourly.time||[], 30*60*1000);
+      const p0 = Math.max(0, +(omData.hourly.precipitation[hs]||0));
+      const p1 = Math.max(0, +(omData.hourly.precipitation[hs+1]||0));
+      for(let i=0;i<12;i++){
+        const t = i/11;
+        vals.push(p0*(1-t) + p1*t);
+      }
+    } else {
+      vals = new Array(12).fill(0);
+    }
 
-  boxM.innerHTML = vals.map(v => {
-    const h = Math.max(4, Math.round((v / maxV) * 48));
-    const dry = v < 0.001;
-    return `<div class="bar${dry?" dry":""}" style="height:${h}px" title="${v.toFixed(3)} in"></div>`;
-  }).join("");
+    const maxV = Math.max(0.015, ...vals); // scale so light rain still shows
+    const anyRain = vals.some(v => v > 0.0005);
+    const title = $("apple-precip-title");
+    const sub = $("apple-precip-sub");
+    if(title) title.textContent = anyRain ? "Rain Forecasted" : "No Precipitation Expected";
+    if(sub) sub.textContent = anyRain ? "Rain for the next hour." : "Dry for the next hour.";
 
-  const h = omData.hourly;
-  if(!h || !h.time){ boxH.innerHTML = ""; return; }
-  const now = Date.now();
-  let start = 0;
-  for(let i=0;i<h.time.length;i++){
-    if(new Date(h.time[i]).getTime() >= now - 35*60*1000){ start=i; break; }
+    boxM.innerHTML = vals.map(v => {
+      const hPx = Math.max(3, Math.round((v / maxV) * 48));
+      const dry = v < 0.0005;
+      return `<div class="bar${dry?" dry":""}" style="height:${hPx}px" title="${(+v).toFixed(3)} in / 15m"></div>`;
+    }).join("");
+
+    // --- Hourly strip from NOW ---
+    const h = omData.hourly;
+    if(!h || !Array.isArray(h.time) || !h.time.length){
+      boxH.innerHTML = '<span style="color:var(--text-dim);font-size:11px;padding:8px">No hourly data</span>';
+      return;
+    }
+    const start = indexAtOrAfter(h.time, 35*60*1000);
+    const nH = Math.min(12, h.time.length - start);
+    if(nH <= 0){
+      boxH.innerHTML = '<span style="color:var(--text-dim);font-size:11px;padding:8px">No upcoming hours</span>';
+      return;
+    }
+    let html = "";
+    for(let i=0;i<nH;i++){
+      const idx = start + i;
+      const iso = h.time[idx];
+      const temp = h.temperature_2m && h.temperature_2m[idx]!=null ? Math.round(h.temperature_2m[idx]) : "—";
+      const pop = h.precipitation_probability ? h.precipitation_probability[idx] : null;
+      const code = (h.weather_code && h.weather_code[idx]!=null) ? h.weather_code[idx]
+        : (omData.current && omData.current.weather_code);
+      const night = isNightHour(iso);
+      const ico = wmoIcon(code, night);
+      const popShow = (pop!=null && +pop >= 10) ? (Math.round(+pop) + "%") : "\u00a0";
+      html += `<div class="apple-hour">
+        <div class="t">${formatHourLabel(iso, i)}</div>
+        <div class="ico">${ico}</div>
+        <div class="pop">${popShow}</div>
+        <div class="temp">${temp}°</div>
+      </div>`;
+    }
+    boxH.innerHTML = html;
+  }catch(err){
+    console.warn("renderAppleWx", err);
   }
-  const nH = Math.min(12, h.time.length - start);
-  let html = "";
-  for(let i=0;i<nH;i++){
-    const idx = start + i;
-    const iso = h.time[idx];
-    const temp = h.temperature_2m ? Math.round(h.temperature_2m[idx]) : "—";
-    const pop = h.precipitation_probability ? h.precipitation_probability[idx] : null;
-    const code = h.weather_code ? h.weather_code[idx] : (omData.current && omData.current.weather_code);
-    const night = isNightHour(iso);
-    const ico = wmoIcon(code, night);
-    const popShow = (pop!=null && pop>=10) ? (pop + "%") : "";
-    html += `<div class="apple-hour">
-      <div class="t">${formatHourLabel(iso, i)}</div>
-      <div class="ico">${ico}</div>
-      <div class="pop">${popShow}</div>
-      <div class="temp">${temp}°</div>
-    </div>`;
-  }
-  boxH.innerHTML = html;
 }
